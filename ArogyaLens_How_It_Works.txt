@@ -1,0 +1,302 @@
+===================================================================
+ AROGYALENS - HOW IT WORKS (COMPLETE SIMPLE GUIDE)
+===================================================================
+Use this file to answer ANY question someone asks about ArogyaLens -
+what it is, how it works for a normal person, and what is happening
+behind the scenes technically. Written in plain, simple language.
+
+
+-------------------------------------------------------------------
+1. WHAT IS AROGYALENS (ONE LINE)
+-------------------------------------------------------------------
+ArogyaLens is a website/app where you take a photo (or upload) of a
+medicine strip, a doctor's prescription, or a lab report, and it
+explains to you - in simple words, in your own language - what it is,
+what it's for, how to take it, and what to be careful about. You can
+also listen to the explanation out loud, and download the result.
+
+Built for the "Gen AI Academy APAC Edition" hackathon (Google Cloud +
+Hack2skill) under the theme "AI for Better Living and Smarter
+Communities." It is mainly meant for elderly people, rural users, or
+anyone who finds medical language confusing.
+
+Live app: https://arogyalens.vercel.app
+
+
+-------------------------------------------------------------------
+2. THE GENERAL FLOW (HOW A NORMAL USER EXPERIENCES IT)
+-------------------------------------------------------------------
+Step 1 - CAPTURE
+  The user opens the website, and either:
+    a) Clicks "Open Camera" and takes a photo of the document, or
+    b) Clicks "Upload File" and selects an existing photo/PDF from
+       their device.
+  Supported documents: Prescription, Lab Report, or Medicine
+  (strip/bottle/box).
+
+Step 2 - PROCESSING ("Analyzing Your Document")
+  The photo is sent to the backend server. A loading screen is shown
+  while the AI reads and understands the image. This usually takes a
+  few seconds.
+
+Step 3 - RESULT
+  The app shows a clean, card-based result:
+    - What the document/medicine is (title + friendly summary)
+    - Dosage, frequency, and instructions (for medicines)
+    - What the test results mean, in plain words (for lab reports)
+    - What to do next / safety notes / warnings if any
+    - Key points as a quick checklist
+
+Step 4 - EXTRA FEATURES
+    - LISTEN: user can tap "Play Audio" and the explanation is read
+      aloud in their selected language (text-to-speech).
+    - LANGUAGE: user can pick English / Hindi / Telugu, and the
+      entire result (and the audio) comes in that language.
+    - DOWNLOAD: user can download the result as a PDF (print) or as
+      an Image (PNG), to save or share with family/doctor.
+    - HISTORY: every past scan is automatically saved, so the user
+      can revisit it any time from the "History" button.
+    - PROFILE: user can save basic health info (name, age, weight,
+      location, preferred language) which personalizes the app.
+
+No login/signup is required - the app opens directly to the main
+screen and works instantly for anyone.
+
+
+-------------------------------------------------------------------
+3. THE TECHNICAL FLOW (STEP BY STEP, BEHIND THE SCENES)
+-------------------------------------------------------------------
+When a user uploads/captures an image, here is EXACTLY what happens:
+
+  [1] FRONTEND SENDS THE IMAGE
+      The React frontend sends the photo as a file, along with the
+      chosen language (en/hi/te), to the backend API endpoint:
+      POST /analyze?language=en
+
+  [2] CACHE CHECK (FAST PATH)
+      The backend creates a unique fingerprint (a SHA-256 hash) of
+      the image + language. It checks if this EXACT image was
+      already analyzed before (stored in a "scan_cache" table in
+      Supabase). If yes, it instantly returns the saved result -
+      no AI call needed, so it's fast and free. This only applies to
+      MEDICINE scans (never prescriptions/lab reports, since those
+      contain a specific person's private data and must never be
+      shared with other users).
+
+  [3] AI VISION ANALYSIS (THE MAIN "BRAIN")
+      If it's a new image, the backend sends it directly to GOOGLE
+      GEMINI (a multimodal AI model that can "see" images and
+      "read" text at the same time - this single step covers what
+      used to be separate OCR [reading text from the image] and
+      translation [converting to the target language] steps).
+
+      A very detailed instruction ("system prompt") tells Gemini:
+        - Read the image and figure out if it's a prescription, a
+          lab report, or a medicine pack.
+        - Describe ONLY what is visible - never invent medicine
+          names, dosages, or test values that aren't in the photo.
+        - Write everything in simple, caring, non-medical language,
+          directly in the user's chosen language (English/Hindi/
+          Telugu) - so no separate "translation step" is needed,
+          Gemini writes the explanation straight in that language.
+        - Return the answer strictly as a structured JSON object
+          (a fixed format depending on whether it's a medicine, a
+          prescription, or a lab report).
+
+      ArogyaLens tries a few Gemini model versions in order (e.g.
+      gemini-2.5-flash, then gemini-flash-latest, then
+      gemini-2.5-pro) until one of them replies successfully.
+
+  [4] FALLBACK AI (RELIABILITY / BACKUP)
+      If Google Gemini is unavailable or fails for some reason, the
+      backend automatically falls back to NVIDIA NIM (NVIDIA
+      Inference Microservice) - using NVIDIA's hosted Llama 3.2
+      Vision models (90B, then 11B) to re-attempt the same analysis.
+      This makes the app resilient - if one AI provider goes down,
+      the user still gets an answer instead of an error.
+
+      If even that fails, the app shows a graceful "Please retake
+      the photo" message instead of crashing.
+
+  [5] NORMALIZATION ("CLEANING" THE AI'S ANSWER)
+      AI models don't always return perfectly formatted data. A
+      normalization step in the backend:
+        - Makes sure every expected field exists (never missing).
+        - Fixes inconsistent wording (e.g. forces "frequency" into
+          one of a few fixed, safe phrases like "Twice a day"
+          instead of vague answers like "as needed").
+        - Classifies confidence as high/medium/low, and lab values
+          as normal/high/low/info.
+        - Falls back to safe default text if something is empty.
+      This step exists so that no matter how the AI replies, the
+      app's UI always receives data in one predictable shape.
+
+  [6] MEDICINE KNOWLEDGE BASE (ACCURACY LAYER)
+      For medicines specifically, ArogyaLens does NOT fully trust
+      the AI for dosage/frequency/side-effects, because AI models
+      can occasionally make mistakes ("hallucinate"). Instead:
+        - The AI's job is only to IDENTIFY the medicine from the
+          image (read the name/packaging).
+        - A hand-curated internal knowledge base (a fixed list of
+          ~20 common medicines like Paracetamol, Azithromycin,
+          Cetirizine, Metformin, etc., with verified standard
+          dosage, frequency, instructions, and key side effects)
+          then OVERRIDES the AI's answer for known medicines.
+      This guarantees the same medicine always shows the same
+      trusted, verified usage information - not something that
+      varies answer to answer. The knowledge base also carries
+      pre-approved Hindi/Telugu translations for the common
+      dosage/frequency phrases.
+
+  [7] SAFETY CHECK (OPENFDA)
+      "OpenFDA" is the official, public, free drug-information
+      database published by the U.S. Food & Drug Administration.
+      When a prescription lists 2 or more medicines, ArogyaLens
+      queries the OpenFDA API to check if there is a known
+      dangerous interaction between them. If a risky combination is
+      found, the result is flagged with a clear warning so the user
+      knows to consult a doctor/pharmacist.
+
+  [8] TEXT-TO-SPEECH (AUDIO)
+      When the user taps "Play Audio," the frontend requests
+      GET /api/audio?text=...&lang=...
+      The backend uses Google's gTTS (Google Text-to-Speech)
+      library to convert the written summary into an MP3 audio
+      stream in the correct language (English/Hindi/Telugu), sent
+      straight back to the browser to play - nothing is saved to
+      disk.
+
+  [9] RESPONSE SENT BACK
+      The final, cleaned, structured result (JSON) is sent back to
+      the React frontend, which renders it into the nice card-based
+      UI the user sees (title, summary, dosage cards, warnings,
+      timeline, key points, etc.).
+
+  [10] SAVING TO SUPABASE (HISTORY & PROFILE)
+      Supabase is an open-source "Backend as a Service" built on
+      PostgreSQL (a database), plus ready-made APIs - it is used
+      here as ArogyaLens's cloud database. Two things are stored:
+        a) PROFILES table - the user's basic health profile (name,
+           age, weight, location, preferred language), keyed by an
+           anonymous device ID generated and stored in the browser
+           (localStorage) - no login/signup required.
+        b) SCANS table - every analyzed document's result is saved
+           here, linked to that same device ID, so the "History"
+           screen can show past scans.
+      Supabase is also used for the universal MEDICINE CACHE
+      mentioned in step [2] (the "scan_cache" table) - this is
+      separate from personal history, contains no private data, and
+      is shared across all users for speed/cost savings.
+      If Supabase isn't configured (e.g. running purely locally),
+      the app gracefully falls back to storing history only in the
+      browser's local memory for that session.
+
+
+-------------------------------------------------------------------
+4. WHERE DOES "OCR" AND "TRANSLATION" HAPPEN?
+-------------------------------------------------------------------
+Older/classic apps do this in 3 separate steps:
+   (a) OCR  - a dedicated tool reads raw text out of the photo.
+   (b) LLM  - a language model then interprets that raw text.
+   (c) Translation - a separate translation engine converts the
+       final text into Hindi/Telugu/etc.
+
+ArogyaLens SIMPLIFIES this: because Google Gemini is a multimodal
+model, it can directly "look" at the image (handling the OCR/reading
+part itself) AND "think"/explain (the LLM reasoning part) AND
+directly write its answer in the target language (the translation
+part) - all in ONE single AI call, using one carefully written
+instruction (prompt). This is why the flow is faster and simpler than
+a traditional OCR -> Translate -> LLM pipeline.
+
+Note: the project folder does contain older, now-unused helper files
+(ocr_engine.py, preprocessing.py, translation_engine.py) from an
+earlier version of the app that used separate OCR/translation
+services. These are NOT used by the current live app - Gemini vision
+replaced all three of those steps directly. Only normalization.py,
+analysis_utils.py, medicine_kb.py, openfda.py, nim_engine.py, and
+scan_cache.py are part of the live, active pipeline.
+
+
+-------------------------------------------------------------------
+5. FULL TECH STACK (QUICK REFERENCE)
+-------------------------------------------------------------------
+FRONTEND
+  - React 19 (the UI framework) + Vite (the build tool)
+  - Hosted on Vercel
+  - lucide-react for icons, html2canvas for "Download as Image"
+  - Browser print dialog used for "Download as PDF"
+
+BACKEND
+  - Python + FastAPI (a lightweight, fast Python web framework)
+  - Hosted on Vercel as serverless functions
+  - Main file: app_main.py (handles the /analyze and /api/audio
+    endpoints)
+
+AI / INTELLIGENCE
+  - Google Gemini (vision + language model) - PRIMARY engine for
+    reading and explaining documents
+  - NVIDIA NIM (Llama 3.2 Vision 90B / 11B) - AUTOMATIC FALLBACK if
+    Gemini fails
+  - Google gTTS (Text-to-Speech) - converts the text explanation
+    into spoken audio
+
+DATA / SAFETY
+  - Supabase (Postgres database + instant REST API) - stores user
+    profiles, scan history, and the shared medicine result cache
+  - OpenFDA (U.S. FDA's public drug database API) - checks for
+    dangerous drug-to-drug interactions
+  - Internal medicine knowledge base (Python dictionary in
+    medicine_kb.py) - guarantees consistent, verified dosage info
+    for ~20 common medicines
+
+LANGUAGES SUPPORTED
+  - English, Hindi, Telugu (more can be added later)
+
+
+-------------------------------------------------------------------
+6. KEY FEATURES SUMMARY (FOR QUICK ANSWERS)
+-------------------------------------------------------------------
+  - No login needed - opens straight to the main page
+  - Scan by camera or file upload (image or PDF)
+  - Works for 3 document types: Prescription, Lab Report, Medicine
+  - Plain-language explanation, not medical jargon
+  - Multilingual: English / Hindi / Telugu, selectable anytime
+  - Audio playback of every result (great for elderly/low-literacy
+    users)
+  - Download results as PDF or PNG image
+  - Automatic scan history saved per device
+  - Optional personal health profile (name, age, weight, location)
+  - Verified, consistent medicine information via an internal
+    knowledge base (not purely AI-guessed)
+  - Drug interaction safety checks via OpenFDA
+  - Dual-AI reliability: Google Gemini first, NVIDIA NIM as backup
+  - Privacy-conscious: personal documents (prescriptions, lab
+    reports) are never stored in the shared cache - only the
+    non-personal medicine-identification cache is shared
+
+
+-------------------------------------------------------------------
+7. SIMPLE ANALOGY (IF SOMEONE WANTS IT EXPLAINED LIKE A STORY)
+-------------------------------------------------------------------
+Imagine handing your medicine strip to a very patient, multilingual
+pharmacist-friend who:
+  1. Looks closely at the strip/prescription/report (this is the AI
+     "seeing" step).
+  2. Immediately recognizes what the medicine/report is about (the
+     AI "understanding" step).
+  3. Double-checks the dosage against a trusted handbook instead of
+     guessing from memory (the knowledge base step).
+  4. Checks if mixing your medicines together is risky (the OpenFDA
+     safety step).
+  5. Explains everything to you in your own language, out loud if
+     you prefer (the translation + text-to-speech step).
+  6. Writes it down for you to keep, and remembers it for next time
+     you visit (the Supabase history + download step).
+
+That is exactly what ArogyaLens automates, instantly, for anyone with
+a camera and an internet connection.
+
+===================================================================
+ END OF FILE
+===================================================================
